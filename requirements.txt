@@ -1,0 +1,5 @@
+bittensor==10.5.0
+bittensor-cli==9.23.2
+scikit-learn
+joblib
+numpy
