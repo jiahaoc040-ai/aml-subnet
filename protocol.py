@@ -1,20 +1,23 @@
 import typing
+
 from bittensor import Synapse
 
 
-class Dummy(Synapse):
+class AMLGraph(Synapse):
+    """One detection task.
+
+    Request (validator -> miner):
+    - round_id: round counter, for logs.
+    - graph_b64: the transaction graph, compressed numpy arrays in base64
+      (see aml/encoding.py): n, src, dst, amt (USD), ts (seconds in window).
+    - n_accounts: number of accounts; the answer must have exactly this length.
+
+    Response (miner -> validator):
+    - scores_b64: one float32 suspicion score per account, base64 numpy array.
+      Only the ranking matters. Missing, wrong length or NaN scores 0 for the round.
     """
-    A simple dummy protocol that inherits from Synapse.
-    This protocol handles dummy request and response communication between
-    the miner and the validator.
 
-    Attributes:
-    - dummy_input: An integer value representing the input request sent by the validator.
-    - dummy_output: An optional integer value representing the response from the miner.
-    """
-
-    # Required request input, filled by the dendrite caller.
-    dummy_input: int
-
-    # Optional request output, filled by the axon responder.
-    dummy_output: typing.Optional[int] = None
+    round_id: int
+    graph_b64: str
+    n_accounts: int
+    scores_b64: typing.Optional[str] = None

@@ -1,0 +1,9 @@
+$ python scripts/chain_status.py --netuid 741        (2026-12-23 22:39 UTC+8)
+netuid 741  block 8724375  blocks since the last epoch: 119 of 360
+uid  name             stake  validator incentive  weight from uid1  
+  0  5CP6JCbo       16033.2  yes           0.000              0.000 
+  1  validator       3918.8  yes           0.000              0.000 
+  2  honest             0.0  -             1.000              1.000 
+  3  copycat            0.0  -             0.000              0.000 
+  4  volume             0.0  -             0.000              0.000 
+  5  all_same           0.0  -             0.000              0.000 

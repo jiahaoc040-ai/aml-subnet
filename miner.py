@@ -7,7 +7,11 @@ from typing import Tuple
 from bittensor import Subtensor, Wallet, Config, Axon
 from bittensor.utils.btlogging import logging
 
-from protocol import Dummy
+import numpy as np
+
+from aml.encoding import decode_graph, encode_scores
+from aml.model import STRATEGIES, load_or_train, predict
+from protocol import AMLGraph
 
 
 class Miner:
@@ -21,15 +25,36 @@ class Miner:
         self.config = self.get_config()
         self.setup_logging()
         self.setup_bittensor_objects()
+        self.rng = np.random.default_rng()
+        self.model = None
+        if self.config.strategy in ("honest", "noisy_copy"):
+            logging.info("Loading reference model (first run trains it, about 20 seconds).")
+            self.model = load_or_train(
+                self.config.model_path, self.config.train_graphs, self.config.train_seed_base
+            )
+        logging.info(f"Miner strategy: {self.config.strategy}")
 
     def get_config(self):
         # Set up the configuration parser
         parser = argparse.ArgumentParser()
-        # TODO: Add your custom miner arguments to the parser.
         parser.add_argument(
-            "--custom",
-            default="my_custom_value",
-            help="Adds a custom value to the parser.",
+            "--strategy",
+            default="honest",
+            choices=STRATEGIES,
+            help="honest = reference model. The others are cheaters for the arena demo.",
+        )
+        parser.add_argument(
+            "--model_path",
+            default="~/.aml_subnet/model.pkl",
+            help="Where the reference model is cached.",
+        )
+        parser.add_argument(
+            "--train_graphs", type=int, default=40, help="Graphs used to train the reference model."
+        )
+        parser.add_argument(
+            "--train_seed_base", type=int, default=10_000_000,
+            help="Training seeds. Give a second honest miner a different value, "
+                 "otherwise it is an exact copy and earns nothing.",
         )
         # Adds override arguments for network and netuid.
         parser.add_argument(
@@ -95,7 +120,7 @@ class Miner:
             )
             logging.info(f"Running miner on uid: {self.my_subnet_uid}")
 
-    def blacklist_fn(self, synapse: Dummy) -> Tuple[bool, str]:
+    def blacklist_fn(self, synapse: AMLGraph) -> Tuple[bool, str]:
         # Ignore requests from unrecognized entities.
         if synapse.dendrite.hotkey not in self.metagraph.hotkeys:
             logging.trace(f"Blacklisting unrecognized hotkey {synapse.dendrite.hotkey}")
@@ -103,11 +128,15 @@ class Miner:
         logging.trace(f"Not blacklisting recognized hotkey {synapse.dendrite.hotkey}")
         return False, None
 
-    def dummy(self, synapse: Dummy) -> Dummy:
-        # Simple logic: return the input value multiplied by 2.
-        synapse.dummy_output = synapse.dummy_input * 2
+    def forward(self, synapse: AMLGraph) -> AMLGraph:
+        start = time.time()
+        g = decode_graph(synapse.graph_b64)
+        scores = predict(self.config.strategy, g, self.model, self.rng)
+        synapse.scores_b64 = encode_scores(scores)
+        synapse.graph_b64 = ""  # do not send the graph back
         logging.info(
-            f"Received input: {synapse.dummy_input}, sending output: {synapse.dummy_output}"
+            f"Round {synapse.round_id}: {g['n']} accounts, {len(g['src'])} transfers, "
+            f"answered in {time.time() - start:.2f}s"
         )
         return synapse
 
@@ -118,7 +147,7 @@ class Miner:
         # Attach functions to the axon.
         logging.info("Attaching forward function to axon.")
         self.axon.attach(
-            forward_fn=self.dummy,
+            forward_fn=self.forward,
             blacklist_fn=self.blacklist_fn,
         )
 
@@ -139,6 +168,7 @@ class Miner:
         # Keep the miner alive.
         logging.info("Starting main loop")
         step = 0
+        failures = 0
         while True:
             try:
                 # Periodically update our knowledge of the network graph.
@@ -150,14 +180,25 @@ class Miner:
                     )
                     logging.info(log)
                 step += 1
+                failures = 0
                 time.sleep(1)
 
             except KeyboardInterrupt:
                 self.axon.stop()
                 logging.success("Miner killed by keyboard interrupt.")
                 break
-            except Exception:
-                logging.error(traceback.format_exc())
+            except Exception as e:
+                # Chain unreachable etc.: back off instead of spinning, and give up
+                # after about 5 minutes so a dead chain cannot fill the disk.
+                failures += 1
+                logging.error(f"Main loop error ({failures}): {e}")
+                if failures == 1:
+                    logging.error(traceback.format_exc())
+                if failures >= 30:
+                    logging.error("Chain unreachable for about 5 minutes; stopping miner.")
+                    self.axon.stop()
+                    break
+                time.sleep(10)
                 continue
 
 

@@ -1,3 +1,8 @@
 __pycache__/
 venv
 .venv
+arena/
+.pytest_cache/
+*.pkl
+logs/
+data/
